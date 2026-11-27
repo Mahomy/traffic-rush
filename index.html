@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html lang="en-us">
+    <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+        <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+        <title>Traffic Rush - Android TV Edition</title>
+
+        <style>
+            * {
+                box-sizing: border-box;
+                -webkit-touch-callout: none;
+                -webkit-user-select: none;
+                user-select: none;
+            }
+            html, body {
+                width: 100%;
+                height: 100%;
+                padding: 0px;
+                margin: 0px;
+                overflow: hidden;
+                overscroll-behavior: none;
+                background: #10151c;
+                font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+            }
+            .fullscreen-canvas {
+                background: #10151c;
+                width: 100vw;
+                height: 100vh;
+                position: absolute;
+                top: 0;
+                left: 0;
+                display: block;
+                touch-action: none;
+                outline: none;
+            }
+            [hidden] { display: none !important; }
+
+            /* TV Loading Screen */
+            #loading-screen {
+                position: fixed; inset: 0; z-index: 10; display: grid;
+                place-content: center; gap: 24px; text-align: center;
+                padding: 24px; color: #fff;
+                background: radial-gradient(ellipse at center, #1e334a 0%, #0d141e 80%);
+            }
+            #loading-screen strong {
+                font: italic 900 clamp(36px, 8vw, 72px)/0.95 Arial, sans-serif;
+                letter-spacing: 2px;
+                text-shadow: 0 4px 20px rgba(0,0,0,0.8);
+            }
+            #loading-screen strong span { color: #ffd21c; text-shadow: 0 0 25px rgba(255,210,28,0.6); }
+            #loading-progress-box {
+                display: flex; flex-direction: column; align-items: center; gap: 8px;
+            }
+            #loading-progress {
+                width: min(75vw, 360px); height: 10px; border-radius: 5px;
+                accent-color: #ffd21c; overflow: hidden;
+            }
+            #loading-status {
+                font-size: 14px; font-weight: 600; color: #9ab4d0; letter-spacing: 1px;
+            }
+
+            /* TV Controls Hint Bar */
+            #tv-controls-hint {
+                position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
+                z-index: 20; background: rgba(12, 18, 28, 0.88);
+                border: 1px solid rgba(255, 210, 28, 0.45); border-radius: 24px;
+                padding: 8px 24px; color: #e0e8f5; font-size: 13px; font-weight: 600;
+                display: flex; align-items: center; gap: 16px; box-shadow: 0 8px 32px rgba(0,0,0,0.6);
+                transition: opacity 1s ease, transform 0.5s ease; pointer-events: none;
+            }
+            #tv-controls-hint.fade-out {
+                opacity: 0; transform: translateX(-50%) translateY(20px);
+            }
+            .hint-key {
+                background: #ffd21c; color: #10151c; font-weight: 800;
+                padding: 2px 7px; border-radius: 4px; font-size: 11px; margin-right: 4px;
+            }
+
+            /* Error Banner */
+            #unity-banner {
+                position: fixed; z-index: 100; left: 8%; right: 8%; top: 10%;
+                max-height: 75%; overflow: auto; padding: 20px; border-radius: 12px;
+                background: #351f1f; color: #fff; border: 1px solid #ed7777;
+                font: 16px/1.4 Arial, sans-serif; box-shadow: 0 8px 40px #0009;
+            }
+            #unity-error-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+            #unity-retry { padding: 10px 18px; margin-top: 12px; border: 0; border-radius: 6px; background: #ffd21c; color: #151515; font-weight: bold; cursor: pointer; }
+        </style>
+
+        <script>
+            // 1. Mali GPU WebGL Shader Precision Polyfill for Android TV Boxes
+            (function() {
+                function hookShaderSource(proto) {
+                    if (!proto || !proto.shaderSource) return;
+                    var original = proto.shaderSource;
+                    proto.shaderSource = function(shader, source) {
+                        if (typeof source === 'string') {
+                            var patched = source
+                                .replace(/precision\s+highp\s+float\s*;/g, 'precision mediump float;')
+                                .replace(/precision\s+highp\s+int\s*;/g, 'precision mediump int;')
+                                .replace(/\bhighp\b/g, 'mediump');
+                            return original.call(this, shader, patched);
+                        }
+                        return original.call(this, shader, source);
+                    };
+                }
+                if (window.WebGLRenderingContext) hookShaderSource(window.WebGLRenderingContext.prototype);
+                if (window.WebGL2RenderingContext) hookShaderSource(window.WebGL2RenderingContext.prototype);
+            })();
+
+            // 2. Offline YouTube Playables SDK Stub with Atomic Local Storage
+            window.ytgame = {
+                IN_PLAYABLES_ENV: false,
+                system: {
+                    isAudioEnabled: function() { return true; },
+                    onPause: function(cb) { window._onYtPause = cb; },
+                    onResume: function(cb) { window._onYtResume = cb; },
+                    onAudioEnabledChange: function(cb) {},
+                    getLanguage: function() { return Promise.resolve('en'); }
+                },
+                game: {
+                    firstFrameReady: function() { console.log('[SDK] firstFrameReady'); },
+                    gameReady: function() { console.log('[SDK] gameReady'); },
+                    loadData: function() {
+                        var d = localStorage.getItem('traffic-rush-youtube-save') || '';
+                        return Promise.resolve(d);
+                    },
+                    saveData: function(data) {
+                        localStorage.setItem('traffic-rush-youtube-save', data);
+                        return Promise.resolve();
+                    }
+                },
+                ads: {
+                    requestInterstitialAd: function() { return Promise.resolve(); },
+                    requestRewardedAd: function(rewardId) { return Promise.resolve(true); }
+                },
+                health: {
+                    logError: function(err) { console.error('[SDK Health Error]', err); },
+                    logWarning: function(w) { console.warn('[SDK Health Warn]', w); }
+                }
+            };
+        </script>
+    </head>
+    <body>
+        <canvas id="canvas" class="fullscreen-canvas" tabindex="1"></canvas>
+
+        <div id="loading-screen" role="status">
+            <strong>TRAFFIC<br><span>RUSH</span></strong>
+            <div id="loading-progress-box">
+                <progress id="loading-progress" max="100" value="0"></progress>
+                <div id="loading-status">Starting Engine… <span id="loading-percent">0%</span></div>
+            </div>
+        </div>
+
+        <div id="tv-controls-hint">
+            <span><span class="hint-key">W / ↑</span> Gas</span>
+            <span><span class="hint-key">S / ↓</span> Brake</span>
+            <span><span class="hint-key">A / ←</span> Steer L</span>
+            <span><span class="hint-key">D / →</span> Steer R</span>
+            <span><span class="hint-key">SPACE</span> Handbrake</span>
+            <span><span class="hint-key">SHIFT</span> Boost</span>
+            <span><span class="hint-key">ENTER</span> Select</span>
+            <span><span class="hint-key">C</span> Camera</span>
+            <span><span class="hint-key">R</span> Reset</span>
+        </div>
+
+        <div id="unity-banner" role="alert" hidden>
+            <div id="unity-error-text"></div>
+            <button id="unity-retry" type="button" hidden>Reload Game</button>
+        </div>
+
+        <!-- 3. ArcadeBridge for TV Keyboard & Controller Navigation -->
+        <script>
+            window.ArcadeBridge = {
+                heldKeys: new Set(),
+                cursorX: 0,
+                cursorY: 0,
+                cursorEl: null,
+                cursorVisible: false,
+                cursorSpeed: 18,
+                activeStickX: 0,
+                activeStickY: 0,
+                cursorTimer: null,
+
+                initCursor: function() {
+                    var c = document.getElementById('arcade-virtual-cursor');
+                    if (!c) {
+                        c = document.createElement('div');
+                        c.id = 'arcade-virtual-cursor';
+                        c.style.cssText = 'position:fixed;width:28px;height:28px;margin-left:-14px;margin-top:-14px;' +
+                            'pointer-events:none;z-index:99999;display:none;transition:opacity 0.2s;' +
+                            'background:radial-gradient(circle, rgba(255,210,28,0.95) 0%, rgba(255,160,0,0.5) 45%, transparent 70%);' +
+                            'border:2px solid #ffd21c;border-radius:50%;box-shadow:0 0 16px #ffd21c, 0 0 6px #fff;';
+                        document.body.appendChild(c);
+                    }
+                    this.cursorEl = c;
+                    this.cursorX = Math.round(window.innerWidth * 0.50);
+                    this.cursorY = Math.round(window.innerHeight * 0.50);
+                    this.updatePos();
+
+                    var self = this;
+                    function loop() {
+                        if (self.activeStickX !== 0 || self.activeStickY !== 0) {
+                            self.showCursor();
+                            self.cursorX += self.activeStickX * self.cursorSpeed;
+                            self.cursorY += self.activeStickY * self.cursorSpeed;
+                            self.cursorX = Math.max(10, Math.min(window.innerWidth - 10, self.cursorX));
+                            self.cursorY = Math.max(10, Math.min(window.innerHeight - 10, self.cursorY));
+                            self.updatePos();
+                        }
+                        requestAnimationFrame(loop);
+                    }
+                    requestAnimationFrame(loop);
+
+                    window.addEventListener('mousemove', function(e) {
+                        self.cursorX = e.clientX;
+                        self.cursorY = e.clientY;
+                        self.updatePos();
+                    });
+                },
+
+                showCursor: function() {
+                    if (this.cursorEl) {
+                        this.cursorEl.style.display = 'block';
+                        this.cursorVisible = true;
+                        clearTimeout(this.cursorTimer);
+                        var self = this;
+                        this.cursorTimer = setTimeout(function() {
+                            if (self.cursorEl) self.cursorEl.style.display = 'none';
+                            self.cursorVisible = false;
+                        }, 5000);
+                    }
+                },
+
+                updatePos: function() {
+                    if (this.cursorEl) {
+                        this.cursorEl.style.left = this.cursorX + 'px';
+                        this.cursorEl.style.top = this.cursorY + 'px';
+                    }
+                },
+
+                clickAt: function(x, y) {
+                    var canvas = document.getElementById('canvas');
+                    if (!canvas) return;
+                    var common = {
+                        clientX: x, clientY: y, screenX: x, screenY: y,
+                        pageX: x, pageY: y, button: 0, buttons: 1,
+                        bubbles: true, cancelable: true, view: window
+                    };
+
+                    if (window.PointerEvent) {
+                        canvas.dispatchEvent(new PointerEvent('pointerdown', Object.assign({}, common, { pointerId: 1, pointerType: 'mouse' })));
+                    }
+                    canvas.dispatchEvent(new MouseEvent('mousedown', common));
+
+                    setTimeout(function() {
+                        var up = Object.assign({}, common, { buttons: 0 });
+                        if (window.PointerEvent) {
+                            canvas.dispatchEvent(new PointerEvent('pointerup', Object.assign({}, up, { pointerId: 1, pointerType: 'mouse' })));
+                        }
+                        canvas.dispatchEvent(new MouseEvent('mouseup', up));
+                        canvas.dispatchEvent(new MouseEvent('click', up));
+                    }, 80);
+                },
+
+                clickCurrent: function() {
+                    this.clickAt(this.cursorX, this.cursorY);
+                },
+
+                injectKey: function(keyName, keyCode, isDown) {
+                    var eventType = isDown ? 'keydown' : 'keyup';
+                    if (isDown) this.heldKeys.add(keyName);
+                    else this.heldKeys.delete(keyName);
+
+                    // Move virtual cursor with Ctrl/Alt + Arrows
+                    if (this.heldKeys.has('Control') || this.heldKeys.has('Alt')) {
+                        if (keyName === 'ArrowUp') this.activeStickY = isDown ? -1 : (this.heldKeys.has('ArrowDown') ? 1 : 0);
+                        else if (keyName === 'ArrowDown') this.activeStickY = isDown ? 1 : (this.heldKeys.has('ArrowUp') ? -1 : 0);
+                        else if (keyName === 'ArrowLeft') this.activeStickX = isDown ? -1 : (this.heldKeys.has('ArrowRight') ? 1 : 0);
+                        else if (keyName === 'ArrowRight') this.activeStickX = isDown ? 1 : (this.heldKeys.has('ArrowLeft') ? -1 : 0);
+                    } else {
+                        this.activeStickX = 0;
+                        this.activeStickY = 0;
+                    }
+
+                    // Click at cursor on Enter / Space if in menu
+                    if (isDown && (keyName === 'Enter' || keyCode === 13)) {
+                        this.clickCurrent();
+                    }
+
+                    var evt = new KeyboardEvent(eventType, {
+                        key: keyName,
+                        code: keyName,
+                        keyCode: keyCode,
+                        which: keyCode,
+                        bubbles: true,
+                        cancelable: true,
+                        view: window
+                    });
+                    Object.defineProperty(evt, 'keyCode', { get: function() { return keyCode; } });
+                    Object.defineProperty(evt, 'which', { get: function() { return keyCode; } });
+                    var canvas = document.getElementById('canvas');
+                    if (canvas) canvas.dispatchEvent(evt);
+                    window.dispatchEvent(evt);
+                    document.dispatchEvent(evt);
+                }
+            };
+
+            // Global Keyboard Listeners
+            window.addEventListener('keydown', function(e) {
+                // Keep canvas focused
+                var canvas = document.getElementById('canvas');
+                if (canvas && document.activeElement !== canvas) {
+                    canvas.focus();
+                }
+
+                // Enter or Space can click canvas buttons in menus
+                if (e.key === 'Enter' || e.keyCode === 13) {
+                    window.ArcadeBridge.clickCurrent();
+                }
+
+                // F1 toggles control hint
+                if (e.key === 'F1') {
+                    var hint = document.getElementById('tv-controls-hint');
+                    if (hint) hint.classList.toggle('fade-out');
+                }
+            });
+
+            // Auto-hide controls hint bar after 8 seconds
+            setTimeout(function() {
+                var hint = document.getElementById('tv-controls-hint');
+                if (hint) hint.classList.add('fade-out');
+            }, 8000);
+
+            window.addEventListener('load', function() {
+                window.ArcadeBridge.initCursor();
+            });
+        </script>
+
+        <script>
+            let firstFrameSent = false;
+            let fatalLoadingError = false;
+            let bannerTimer;
+            window.webRacerFirstFrameReady = function() {
+                if (firstFrameSent || typeof ytgame === 'undefined') return;
+                try {
+                    ytgame.game.firstFrameReady();
+                    firstFrameSent = true;
+                } catch (error) { console.error('firstFrameReady failed', error); }
+            };
+            function showUnityBanner(message, type) {
+                clearTimeout(bannerTimer);
+                const banner = document.getElementById('unity-banner');
+                if (fatalLoadingError && type !== 'error') return;
+                fatalLoadingError = fatalLoadingError || type === 'error';
+                document.getElementById('unity-error-text').textContent = String(message);
+                document.getElementById('unity-retry').hidden = !fatalLoadingError;
+                banner.hidden = false;
+                if (!fatalLoadingError) bannerTimer = setTimeout(() => { banner.hidden = true; }, 8000);
+            }
+            document.getElementById('unity-retry').onclick = () => window.location.reload();
+            window.webRacerShowBanner = showUnityBanner;
+            window.webRacerLoadingProgress = function(progress) {
+                const value = Math.min(100, Math.max(0, Math.round(progress * 100)));
+                document.getElementById('loading-progress').value = value;
+                document.getElementById('loading-percent').textContent = value + '%';
+            };
+            window.webRacerHideLoading = function() {
+                document.getElementById('loading-screen').hidden = true;
+                var canvas = document.getElementById('canvas');
+                if (canvas) canvas.focus();
+            };
+            window.startWebRacerUnity = function(canvas, config, onProgress) {
+                window.webRacerResolution.configure(canvas, config);
+                config.showBanner = showUnityBanner;
+                return createUnityInstance(canvas, config, onProgress);
+            };
+        </script>
+
+        <script src="adaptive-resolution.js"></script>
+        <script src="youtube-playables.js"></script>
+
+        <script>
+            // Register SDK callbacks before firstFrameReady can trigger host events.
+            window.webRacerFirstFrameReady();
+            webRacerYouTube.prepare().then(() => {
+                const loader = document.createElement('script');
+                loader.src = 'Build/YouTubeDirect_2026-09-30_22-46-49.loader.js';
+                loader.onerror = () => showUnityBanner('Unable to load the game. Please reload.', 'error');
+                loader.onload = () => startWebRacerUnity(document.getElementById('canvas'), {
+                    dataUrl: 'Build/YouTubeDirect_2026-09-30_22-46-49.data.unityweb',
+                    frameworkUrl: 'Build/YouTubeDirect_2026-09-30_22-46-49.framework.js.unityweb',
+                    codeUrl: 'Build/YouTubeDirect_2026-09-30_22-46-49.wasm.unityweb',
+                    streamingAssetsUrl: 'StreamingAssets',
+                    companyName: "Squad102",
+                    productName: "TrafficRush",
+                    productVersion: "1.0"
+                }, webRacerLoadingProgress).then(instance => {
+                    console.log('[Index] createUnityInstance resolved!');
+                    webRacerYouTube.attachUnity(instance);
+                    setTimeout(window.webRacerHideLoading, 500);
+                }).catch(error => showUnityBanner(String(error), 'error'));
+                document.body.appendChild(loader);
+            }).catch(() => showUnityBanner('Unable to load your progress. Please reload to try again.', 'error'));
+        </script>
+    </body>
+</html>

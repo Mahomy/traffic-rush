@@ -89,27 +89,7 @@
         </style>
 
         <script>
-            // 1. Mali GPU WebGL Shader Precision Polyfill for Android TV Boxes
-            (function() {
-                function hookShaderSource(proto) {
-                    if (!proto || !proto.shaderSource) return;
-                    var original = proto.shaderSource;
-                    proto.shaderSource = function(shader, source) {
-                        if (typeof source === 'string') {
-                            var patched = source
-                                .replace(/precision\s+highp\s+float\s*;/g, 'precision mediump float;')
-                                .replace(/precision\s+highp\s+int\s*;/g, 'precision mediump int;')
-                                .replace(/\bhighp\b/g, 'mediump');
-                            return original.call(this, shader, patched);
-                        }
-                        return original.call(this, shader, source);
-                    };
-                }
-                if (window.WebGLRenderingContext) hookShaderSource(window.WebGLRenderingContext.prototype);
-                if (window.WebGL2RenderingContext) hookShaderSource(window.WebGL2RenderingContext.prototype);
-            })();
-
-            // 2. Offline YouTube Playables SDK Stub with Atomic Local Storage
+            // Offline YouTube Playables SDK Stub with Atomic Local Storage
             window.ytgame = {
                 IN_PLAYABLES_ENV: false,
                 system: {
@@ -397,9 +377,7 @@
                     productName: "TrafficRush",
                     productVersion: "1.0"
                 }, webRacerLoadingProgress).then(instance => {
-                    console.log('[Index] createUnityInstance resolved!');
                     webRacerYouTube.attachUnity(instance);
-                    setTimeout(window.webRacerHideLoading, 500);
                 }).catch(error => showUnityBanner(String(error), 'error'));
                 document.body.appendChild(loader);
             }).catch(() => showUnityBanner('Unable to load your progress. Please reload to try again.', 'error'));

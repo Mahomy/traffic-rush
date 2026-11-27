@@ -3,6 +3,6 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "build": "mkdir -p dist && cp -r index.html _headers adaptive-resolution.js youtube-playables.js Build dist/"
+    "build": "mkdir -p dist && cp -r index.html _headers adaptive-resolution.js youtube-playables.js Build StreamingAssets dist/"
   }
 }
